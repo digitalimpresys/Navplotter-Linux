@@ -41,6 +41,26 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", SYMLINK+="n
 RULE
 udevadm control --reload-rules && udevadm trigger || true
 
+# The compass (BNO08x on the I2C bus): the user may read the bus; with NAVPLOTTER_IMU=1 the bus is also turned on
+# at 400 kHz, the speed at which the chip and the Raspberry Pi get along
+if getent group i2c >/dev/null; then usermod -aG i2c navplotter; fi
+REBOOT=""
+if [ "${NAVPLOTTER_IMU:-}" = 1 ]; then
+  echo "== Compass: I2C bus on, at 400 kHz"
+  CONFIG=/boot/firmware/config.txt
+  [ -f "$CONFIG" ] || CONFIG=/boot/config.txt
+  if [ -f "$CONFIG" ]; then
+    if ! grep -q '^dtparam=i2c_arm=on' "$CONFIG"; then echo 'dtparam=i2c_arm=on' >> "$CONFIG"; REBOOT=1; fi
+    if ! grep -q '^dtparam=i2c_arm_baudrate=400000' "$CONFIG"; then
+      sed -i 's/^dtparam=i2c_arm_baudrate=/#&/' "$CONFIG"
+      echo 'dtparam=i2c_arm_baudrate=400000' >> "$CONFIG"; REBOOT=1
+    fi
+    if ! grep -q '^i2c-dev' /etc/modules 2>/dev/null; then echo 'i2c-dev' >> /etc/modules; REBOOT=1; fi
+  else
+    echo "   config.txt not found: turn I2C on with raspi-config"
+  fi
+fi
+
 if [ ! -f "$DATA/settings.json" ]; then
   echo '{"modem": "/dev/navplotter-modem"}' > "$DATA/settings.json"
   chown navplotter:navplotter "$DATA/settings.json"
@@ -67,3 +87,4 @@ IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo
 echo "NavPlotter is running. Web app: http://${IP:-$(hostname).local}/"
 echo "Settings: $DATA/settings.json   Log: journalctl -u navplotter -f"
+if [ -n "$REBOOT" ]; then echo "The I2C bus of the compass was set up: restart the Raspberry Pi (sudo reboot) to use it."; fi

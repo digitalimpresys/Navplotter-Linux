@@ -6,6 +6,7 @@ import time
 
 from . import web
 from .gps import GpsSource
+from .imu import ImuSource
 from .modem import Modem
 from .node import VERSION, Node
 from .settings import Settings
@@ -29,6 +30,7 @@ def main():
                        lambda line: node.gps and node.gps.feed_modem(line))
     node.modem.start()
     node.gps = GpsSource(settings["gps"], node.on_fix, settings["modem"])
+    node.imu = ImuSource(settings["imu"], node.on_attitude)
     web.start(node, args.web, settings["http_port"])
     logging.getLogger("navplotter").info("NavPlotter Linux %s started", VERSION)
     while True:

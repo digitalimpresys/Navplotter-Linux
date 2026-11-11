@@ -27,6 +27,10 @@ DEFAULTS = {
             "every_s": 10, "static_every_s": 60, "include_simulated": False},
     # Dead reckoning when the GPS is lost: given up after max_min minutes (navplotter/stima.py)
     "stima": {"enabled": True, "max_min": 30},
+    # The compass, a BNO08x on the I2C bus (navplotter/imu.py): source "auto" (used if it is there), "bno08x" or
+    # "none"; address "auto", "0x4A" or "0x4B"; offset: degrees added to the heading, if the board is not
+    # mounted with its X arrow towards the bow
+    "imu": {"source": "auto", "bus": 1, "address": "auto", "offset": 0.0},
     # The black box of the raw readings, in <data_dir>/log, kept keep_days days (navplotter/blackbox.py)
     "log": {"enabled": True, "keep_days": 30},
     "tiles_dir": "/var/lib/navplotter/tiles",

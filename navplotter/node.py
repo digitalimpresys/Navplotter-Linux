@@ -21,6 +21,7 @@ VERSION = "0.1.0"
 TX_MOVING_S, TX_STOPPED_S = 10.0, 30.0
 TX_TIMEOUT_S = 3.0
 BOX_DR_S = 10.0             # the dead reckoning goes into the black box this often
+ATT_FRESH_S = 5.0           # a reading of the compass older than this is not shown
 
 
 class Node:
@@ -35,6 +36,9 @@ class Node:
         self.chat = Chat(self.seen)
         self.modem = None
         self.gps = None
+        self.imu = None
+        self.att = None             # (hdg, roll, pitch, acc) from the compass, and when
+        self.att_time = -1e9
         self.my_id = int(settings["id"], 16) if settings["id"] else None
         self.seq = 0
         self.transmitting = False
@@ -103,6 +107,16 @@ class Node:
             if self.box:
                 self.box.write("gps", moving=self.own.moving(), lat=round(lat, 7), lon=round(lon, 7), sog=sog, cog=cog,
                                sats=sats, hdop=hdop, src=source, utc=utc)
+
+    def on_attitude(self, hdg, roll, pitch, acc):
+        """From the compass, once a second: magnetic heading, roll and pitch in degrees, calibration 0-3."""
+        with self.lock:
+            now = self.clock()
+            self.att, self.att_time = (hdg, roll, pitch, acc), now
+            if self.stima:
+                self.stima.heading(now, hdg)
+            if self.box:
+                self.box.write("hdg", moving=self.own.moving(), hdg=round(hdg, 1), roll=round(roll, 1), pitch=round(pitch, 1), acc=acc)
 
     def on_packet(self, data, rssi, snr=0.0):
         with self.lock:
@@ -263,6 +277,9 @@ class Node:
                 # The dead reckoning: never in "own", so that it is not taken for a GPS position
                 "dr": self.stima.state(now) if self.stima else {"mode": "off", "age": None},
                 "log": self.box.state_json() if self.box else None,
+                # The compass: null when there is none, or when it has gone quiet
+                "att": {"hdg": round(self.att[0], 1), "roll": round(self.att[1], 1), "pitch": round(self.att[2], 1),
+                        "acc": self.att[3]} if self.att and now - self.att_time < ATT_FRESH_S else None,
             }
 
     def config_json(self, host):

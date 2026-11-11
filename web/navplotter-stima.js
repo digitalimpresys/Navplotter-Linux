@@ -5,8 +5,10 @@
 // - While the GPS has a fix nothing changes on the chart: the estimate runs in its shadow. Only a GPS that jumps
 //   away from the estimate is shown, with a warning.
 // - Without a fix the boat is drawn at the estimated position, in amber and never in the colour of the GPS position,
-//   inside the ellipse that holds it 95 times in 100, with a banner that says so and for how long.
-// - In Setup a card shows what the estimate is doing and gives the recordings of the black box to download.
+//   inside the ellipse that holds it 95 times in 100, with a banner that says so and for how long. With a compass
+//   (the `att` block) the estimate follows the turns of the boat, and the banner says that instead.
+// - In Setup a card shows what the estimate is doing, what the compass reads and how well it is calibrated, and
+//   gives the recordings of the black box to download.
 (function () {
   'use strict';
   if (typeof drawMap !== 'function' || typeof map === 'undefined' || typeof ud === 'undefined') return;
@@ -40,8 +42,9 @@
     let head = '', sub = '';
     if (estimated(d)) {
       head = L('STIMA · senza GPS da ', 'DEAD RECKONING · no GPS for ') + mmss(d.age);
-      sub = L('Posizione stimata, entro ', 'Estimated position, within ') + dist(d.a) +
-        L('. Vale solo se rotta e velocità non sono cambiate.', '. Good only if course and speed have not changed.');
+      sub = L('Posizione stimata, entro ', 'Estimated position, within ') + dist(d.a) + (d.hdg
+        ? L('. Segue le virate con la bussola; la velocità è l\'ultima nota.', '. It follows the turns by the compass; the speed is the last one known.')
+        : L('. Vale solo se rotta e velocità non sono cambiate.', '. Good only if course and speed have not changed.'));
     } else if (jumped(d)) {
       head = L('GPS: salto di ', 'GPS: jump of ') + dist(d.gap);
       sub = L('La posizione GPS non torna con la rotta seguita: controllala.', 'The GPS position does not fit the course sailed: check it.');
@@ -115,6 +118,14 @@
       s = L('Attiva: senza GPS da ', 'Active: no GPS for ') + mmss(d.age) + L(' · incertezza ', ' · uncertainty ') + dist(d.a);
     } else {
       s = d.age == null ? L('In attesa del primo punto GPS.', 'Waiting for the first GPS fix.') : L('Non affidabile: senza GPS da ', 'Not reliable: no GPS for ') + mmss(d.age);
+    }
+    const a = st.att;
+    if (a) {
+      const heel = Math.abs(a.roll) < 0.5 ? L('dritta', 'upright') : Math.abs(a.roll).toFixed(0) + '° ' + (a.roll > 0 ? L('a dritta', 'to starboard') : L('a sinistra', 'to port'));
+      s += '\n' + L('Bussola: ', 'Compass: ') + String(Math.round(a.hdg) % 360).padStart(3, '0') + '° M · ' + L('sbandamento ', 'heel ') + heel +
+        ' · ' + L('taratura ', 'calibration ') + a.acc + '/3' + (a.acc < 2 ? L(' (fai qualche giro lento)', ' (make a few slow turns)') : '');
+    } else if (d.hdg === false && st.att === null) {
+      s += '\n' + L('Bussola: non collegata.', 'Compass: not connected.');
     }
     const g = st.log;
     if (g) {

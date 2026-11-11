@@ -1,11 +1,15 @@
-"""Dead reckoning (stima), step 1: with the GPS alone.
+"""Dead reckoning (stima): with the GPS alone (step 1), and with the compass when there is one.
 
 A Kalman filter keeps the position and the velocity over the ground of the boat, with how uncertain they are.
 While the GPS has a fix the filter runs in its shadow: it follows the GPS, smooths it and notices when the GPS
 jumps. When the fix is lost the filter carries the boat on along its last course and speed, and the uncertainty
-grows into an ellipse. It knows nothing of a tack or of a change of speed made without the GPS: for that it needs
-the heading and the log (step 2), so after `max_min` minutes, or when the ellipse is wider than two miles, the
-estimate is declared not reliable.
+grows into an ellipse. After `max_min` minutes, or when the ellipse is wider than two miles, the estimate is
+declared not reliable.
+
+With the GPS alone the filter knows nothing of a turn made without it. With a compass (navplotter/imu.py) it does:
+every second the velocity is turned by as much as the heading has turned. Only the change of the heading is used,
+so what lies between heading and course (magnetic variation, a compass mounted askew, deviation, leeway) needs no
+setting: it is in the velocity the GPS left. The speed stays the last one known, until there is a log (step 2).
 
 The estimate never replaces the position of the node (Node.own): it is not transmitted, not sent as AIS and not
 added to the track. It goes out only in the `dr` block of /api/state:
@@ -17,6 +21,7 @@ added to the track. It goes out only in the `dr` block of /api/state:
     a, b    half axes in metres of the ellipse that holds the boat 95 times in 100; th: the bearing of the long axis
     gap     metres between the GPS and the estimate (null without a fix)
     jump    the GPS has jumped away from the estimate and is not being followed
+    hdg     the compass is steering the estimate: it follows the turns of the boat
 
 All the numbers below are first guesses, to be tuned on real passages replayed from the black box
 (tools/stima_replay.py).
@@ -31,6 +36,8 @@ RECENTRE_M = 5000.0         # the flat chart of the filter is moved under the bo
 # How much the boat may change its velocity by herself, as the spread of an acceleration (m2/s3): less along
 # her course (speed changes slowly), more across it (the course wanders, and may change)
 Q_ALONG, Q_ACROSS, Q_STOPPED = 0.0015, 0.0035, 0.0025
+Q_ACROSS_HDG = 0.0008       # across the course when the compass follows the turns: leeway and current may still change
+HDG_FRESH_S = 3.0           # a heading older than this is not used
 STOPPED_MS = 0.25
 GPS_SPEED_SD = 0.25         # m/s: a GPS measures speed better than position
 JUMP_MIN_M = 50.0           # a GPS further than this from the estimate, and further than JUMP_SIGMA times what
@@ -59,6 +66,9 @@ class Stima:
         self.gps_lat = self.gps_lon = 0.0
         self.jump = False
         self.jump_since = 0.0
+        self.hdg = None             # the last heading of the compass, and when it came
+        self.hdg_time = -1e9
+        self.hdg_ref = None         # the heading the velocity has been turned up to
 
     # ---- The flat chart around lat0, lon0 ----
 
@@ -89,6 +99,21 @@ class Stima:
         self.p = [[sd * sd, 0, 0, 0], [0, sd * sd, 0, 0], [0, 0, vv, 0], [0, 0, 0, vv]]
         self.t = now
         self.ready, self.expired, self.jump = True, False, False
+        self.hdg_ref = None
+
+    def steered(self, now):
+        """Is there a heading fresh enough to follow?"""
+        return self.hdg is not None and now - self.hdg_time < HDG_FRESH_S
+
+    def _turn(self, degrees):
+        """Turns the velocity, and what is known about it, clockwise."""
+        c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+        x, p = self.x, self.p
+        x[2], x[3] = x[2] * c + x[3] * s, -x[2] * s + x[3] * c
+        for j in range(4):
+            p[2][j], p[3][j] = p[2][j] * c + p[3][j] * s, -p[2][j] * s + p[3][j] * c
+        for i in range(4):
+            p[i][2], p[i][3] = p[i][2] * c + p[i][3] * s, -p[i][2] * s + p[i][3] * c
 
     def _predict(self, now):
         dt = now - self.t
@@ -96,6 +121,16 @@ class Stima:
             return
         self.t = now
         x, p = self.x, self.p
+        steered = self.steered(now)
+        if not steered:
+            self.hdg_ref = None     # a turn made meanwhile is lost
+        elif self.hdg_ref is None:
+            self.hdg_ref = self.hdg
+        else:
+            turn = (self.hdg - self.hdg_ref + 180.0) % 360.0 - 180.0
+            self.hdg_ref = self.hdg
+            if turn:
+                self._turn(turn)
         x[0] += x[2] * dt
         x[1] += x[3] * dt
         # P = F P F' with F = [[I, dt I], [0, I]]
@@ -109,8 +144,9 @@ class Stima:
         speed = math.hypot(x[2], x[3])
         if speed >= STOPPED_MS:
             ue, un = x[2] / speed, x[3] / speed
-            a = [[Q_ALONG * ue * ue + Q_ACROSS * un * un, (Q_ALONG - Q_ACROSS) * ue * un],
-                 [(Q_ALONG - Q_ACROSS) * ue * un, Q_ALONG * un * un + Q_ACROSS * ue * ue]]
+            qc = Q_ACROSS_HDG if steered else Q_ACROSS
+            a = [[Q_ALONG * ue * ue + qc * un * un, (Q_ALONG - qc) * ue * un],
+                 [(Q_ALONG - qc) * ue * un, Q_ALONG * un * un + qc * ue * ue]]
         else:
             a = [[Q_STOPPED, 0.0], [0.0, Q_STOPPED]]
         d3, d2 = dt ** 3 / 3.0, dt ** 2 / 2.0
@@ -180,6 +216,10 @@ class Stima:
             y, si = self._innovation(2, (0.0, 0.0), 0.3 + sog * KN)
             self._update(2, y, si)
 
+    def heading(self, now, hdg):
+        """The heading of the compass, in degrees; magnetic or true, mounted straight or not: only its changes count."""
+        self.hdg, self.hdg_time = hdg % 360.0, now
+
     def step(self, now):
         """Once a second: carries the estimate on, and gives it up when it is too old or too wide."""
         if not self.ready or self.expired:
@@ -215,4 +255,5 @@ class Stima:
             gap = round(math.hypot(e - self.x[0], n - self.x[1]))
         return {"mode": "gps" if fix else "dr", "lat": round(lat, 7), "lon": round(lon, 7),
                 "sog": round(speed / KN, 2), "cog": round(math.degrees(math.atan2(self.x[2], self.x[3])) % 360.0, 1),
-                "age": int(age), "a": round(a), "b": round(b), "th": round(th), "gap": gap, "jump": self.jump}
+                "age": int(age), "a": round(a), "b": round(b), "th": round(th), "gap": gap, "jump": self.jump,
+                "hdg": self.steered(now)}

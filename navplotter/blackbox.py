@@ -6,7 +6,8 @@ since 1970, by the Raspberry's clock), the kind `k` and the values of that kind:
 
     gps     lat, lon, sog (knots), cog (degrees or null), sats, hdop, src, utc (the GPS's own time)
     dr      the dead reckoning of navplotter.stima, every ten seconds, to compare it with the GPS afterwards
-    hdg, stw, dpt, wind, pilot, fix     heading, log, depth, wind, autopilot and positions entered by hand:
+    hdg     the compass (navplotter.imu), once a second: hdg (magnetic), roll, pitch, acc (calibration, 0-3)
+    stw, dpt, wind, pilot, fix          log, depth, wind, autopilot and positions entered by hand:
                                         nothing writes them yet, they are for the instruments to come
 
 Nothing is filtered: the recordings are for replaying real passages at home, to try and to tune the dead reckoning.
@@ -24,7 +25,7 @@ log = logging.getLogger("navplotter.blackbox")
 
 FLUSH_S = 10.0          # lines wait in memory this long, to spare the SD card
 STOPPED_EVERY_S = 60.0  # a boat that does not move is recorded once a minute
-KINDS_ONCE_A_SECOND = ("gps",)
+KINDS_ONCE_A_SECOND = ("gps", "hdg")
 
 
 class BlackBox:

@@ -54,6 +54,9 @@ a mano, poi `sudo systemctl restart navplotter`.
 | `stima.max_min` | `30` | minuti senza GPS dopo i quali la stima viene dichiarata non affidabile |
 | `log.enabled` | `true` | scatola nera: registra i dati grezzi in `/var/lib/navplotter/log` |
 | `log.keep_days` | `30` | giorni di registrazioni da tenere |
+| `imu.source` | `auto` | bussola BNO08x sul bus I2C: `auto` (usata se c'è), `bno08x` o `none` |
+| `imu.bus`, `imu.address` | `1`, `auto` | bus I2C e indirizzo (`auto` prova `0x4A` e `0x4B`) |
+| `imu.offset` | `0` | gradi da sommare alla prora, se la scheda non ha la freccia X verso prua |
 
 ## Signal K e OpenCPN (facoltativo)
 
@@ -109,8 +112,9 @@ Il modulo è `web/navplotter-mob.js`, lo stesso file dell'app (`www/navplotter-m
 non cambia nulla. Se il fix manca da 5 secondi, la barca viene disegnata nella posizione stimata, in ambra, con la
 scritta STIMA, dentro l'ellisse che la contiene 95 volte su 100, e un avviso in alto dice da quanto manca il GPS.
 
-- La stima prosegue sull'ultima rotta e velocità: **vale solo se nel frattempo non sono cambiate**. Di una virata
-  fatta senza GPS non sa nulla: per quello servono prora e log (tappa 2).
+- Con il solo GPS la stima prosegue sull'ultima rotta e velocità: **vale solo se nel frattempo non sono cambiate**,
+  e di una virata fatta senza GPS non sa nulla. Con la bussola (sotto) segue le virate; la velocità resta l'ultima
+  nota finché non ci sarà il log (tappa 2).
 - L'ellisse cresce in fretta: circa 115 m dopo 2 minuti, 440 m dopo 5, 1,2 km dopo 10. Oltre due miglia (dopo una
   ventina di minuti), o dopo `stima.max_min` minuti, la stima viene dichiarata non affidabile.
 - Se il GPS salta di colpo lontano dalla rotta seguita (più di 50 m e fuori da ogni attesa), compare l'avviso
@@ -121,11 +125,34 @@ scritta STIMA, dentro l'ellisse che la contiene 95 volte su 100, e un avviso in 
 
 I numeri del filtro (`navplotter/stima.py`) sono un primo tentativo prudente, da tarare sulle uscite vere.
 
+**Bussola (BNO08x: BNO080, BNO085, BNO086).** Una schedina con accelerometro, giroscopio e magnetometro, che fa da
+sola la fusione e dà prora magnetica, sbandamento e beccheggio. Il nodo la legge sul bus I2C senza librerie in più.
+
+- Collegamento, sul connettore a 40 pin: **3V3** al pin 1, **GND** al pin 6, **SDA** al pin 3, **SCL** al pin 5.
+  Cavo corto (qualche decimetro).
+- Il bus I2C va acceso a 400 kHz (a 100 kHz questo chip e il Raspberry non si capiscono): lo fa l'installazione con
+  `NAVPLOTTER_IMU=1` davanti al comando (`... | sudo NAVPLOTTER_IMU=1 bash`), poi serve un riavvio.
+- Montaggio: scheda in piano, chip in alto, freccia X verso prua, **lontano da ferro, altoparlanti e cavi con
+  corrente**. Qualche grado di errore non conta: la stima usa solo le *variazioni* della prora, quindi
+  declinazione, montaggio storto, deviazione e scarroccio non vanno impostati.
+- Taratura: il chip si tara da solo in continuo. In **Setup**, nella scheda Stima, si leggono prora, sbandamento e
+  taratura da 0 a 3: dopo qualche giro lento della barca deve arrivare a 2 o 3.
+- Prova appena collegata, a nodo fermo (`sudo systemctl stop navplotter`): `sudo python3 tools/imu_test.py` mostra
+  la prora una volta al secondo. Girando la scheda in senso orario deve crescere; con la freccia X a nord deve
+  segnare circa 0 (se segna circa 90, 180 o 270, mettere la differenza in `imu.offset`).
+- Cosa cambia nella stima: senza GPS, ogni secondo la velocità stimata viene ruotata di quanto è ruotata la prora.
+  Sull'avviso della carta compare "Segue le virate con la bussola", e l'ellisse è più stretta (circa 280 m dopo
+  5 minuti invece di 440). Se la bussola tace per più di 3 secondi la stima torna a quella con il solo GPS.
+- La pagina **Bussola** della web app resta quella di prima, con la rotta del GPS.
+
+Il lettore (`navplotter/imu.py`) è stato scritto sul protocollo del chip e provato con un chip simulato: **non è
+ancora stato provato su una scheda vera**.
+
 **Scatola nera.** Il nodo registra i dati grezzi così come arrivano in `/var/lib/navplotter/log`, un file al giorno
 (`2026-11-11.jsonl`, una riga JSON per dato): la posizione GPS una volta al secondo a barca in movimento (una al
-minuto da ferma) e la stima ogni 10 secondi. I giorni chiusi vengono compressi, e dopo `log.keep_days` giorni
+minuto da ferma), la bussola allo stesso modo e la stima ogni 10 secondi. I giorni chiusi vengono compressi, e dopo `log.keep_days` giorni
 cancellati; con il solo GPS sono circa 11 MB ogni 24 ore di navigazione, prima della compressione. Sono già previste le
-righe per prora, log, profondità, vento e pilota, per quando arriveranno gli strumenti. Le registrazioni si
+righe per log, profondità, vento e pilota, per quando arriveranno gli strumenti. Le registrazioni si
 scaricano da **Setup > Scarica le registrazioni** (`/api/log.zip`).
 
 Per provare la stima a casa su un'uscita vera:
@@ -135,7 +162,8 @@ python3 tools/stima_replay.py 2026-11-11.jsonl.gz --every 600 --outage 300
 ```
 
 Ogni 10 minuti toglie il GPS per 5 e confronta, minuto per minuto, la posizione stimata con quella vera: dice di
-quanto ha sbagliato e se la posizione vera era dentro l'ellisse.
+quanto ha sbagliato e se la posizione vera era dentro l'ellisse. Se la registrazione ha la bussola la usa; con
+`--no-compass` la lascia fuori, per vedere quanto aiuta.
 
 Il modulo della carta è `web/navplotter-stima.js`: con un nodo che non manda il blocco `dr` non fa nulla.
 

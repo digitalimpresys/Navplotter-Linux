@@ -355,12 +355,13 @@ Errori: `400 {"ok":false}`; risposta di successo `{"ok":true}`.
 - `udVersion` c'è solo sul T-Deck; `track` solo dove c'è il tracciato;
 - `tx` conta le posizioni proprie, `relay` le ritrasmissioni e tutti i pacchetti chat.
 
-Solo il nodo Linux aggiunge la stima e la scatola nera (la web app, senza `dr`, non mostra nulla):
+Solo il nodo Linux aggiunge la stima, la scatola nera e la bussola (la web app, senza `dr`, non mostra nulla):
 
 ```json
   "dr": {"mode": "dr", "lat": 45.4651200, "lon": 12.1493400, "sog": 5.18, "cog": 123.1, "age": 95,
-         "a": 80, "b": 54, "th": 33, "gap": null, "jump": false},
-  "log": {"days": 4, "bytes": 5123456, "keepDays": 30}
+         "a": 80, "b": 54, "th": 33, "gap": null, "jump": false, "hdg": true},
+  "log": {"days": 4, "bytes": 5123456, "keepDays": 30},
+  "att": {"hdg": 118.4, "roll": 14.0, "pitch": -2.5, "acc": 3}
 ```
 
 - `dr.mode`: `gps` il fix c'è e la stima lo segue in ombra; `dr` niente fix da 5 s, questa è la posizione
@@ -372,7 +373,11 @@ Solo il nodo Linux aggiunge la stima e la scatola nera (la web app, senza `dr`, 
   viene seguito (dopo 20 s che dura, la stima riparte dal GPS);
 - la posizione stimata **non entra mai in `own`**: non viene trasmessa via radio, non va in AIS né nel
   tracciato;
-- `log` è `null` se la scatola nera è spenta.
+- `dr.hdg`: la bussola sta guidando la stima, che quindi segue le virate;
+- `log` è `null` se la scatola nera è spenta;
+- `att` viene dalla bussola (BNO08x), mediata su un secondo: `hdg` prora magnetica in gradi, `roll` sbandamento
+  (positivo a dritta), `pitch` beccheggio (positivo a prua in su), `acc` taratura da 0 a 3; `null` se la bussola
+  non c'è o tace da 5 s.
 
 ### `GET /api/config`
 

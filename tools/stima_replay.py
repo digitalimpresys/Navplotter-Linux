@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Replays the recordings of the black box through the dead reckoning, to see how good it is.
 
-    python3 tools/stima_replay.py 2026-11-11.jsonl.gz [more files...] [--every 600] [--outage 300]
+    python3 tools/stima_replay.py 2026-11-11.jsonl.gz [more files...] [--every 600] [--outage 300] [--no-compass]
 
 Every `every` seconds of a passage the GPS is taken away for `outage` seconds: the dead reckoning carries on alone
 and, minute by minute, its position is compared with the true one the GPS recorded. For each outage the table shows
 how far the estimate was and whether the true position was inside its 95% ellipse. With good numbers in
 navplotter/stima.py the true position is inside about 95 times in 100, and the ellipse is no wider than it must be.
+The headings of the compass, if the recording has them, are used as the node uses them; --no-compass leaves them
+out, to see how much they help.
 """
 import argparse
 import gzip
@@ -20,7 +22,7 @@ from navplotter.stima import EARTH_M, Stima  # noqa: E402
 
 
 def read(paths):
-    """The gps lines of the files, in order of time."""
+    """The gps and hdg lines of the files, in order of time."""
     rows = []
     for path in paths:
         opener = gzip.open if path.endswith(".gz") else open
@@ -30,7 +32,7 @@ def read(paths):
                     row = json.loads(line)
                 except ValueError:
                     continue        # the last line of a file cut by a power loss
-                if row.get("k") == "gps" and "lat" in row and "lon" in row:
+                if (row.get("k") == "gps" and "lat" in row and "lon" in row) or (row.get("k") == "hdg" and "hdg" in row):
                     rows.append(row)
     rows.sort(key=lambda r: r["t"])
     return rows
@@ -49,7 +51,7 @@ def inside(state, lat, lon):
     return (along / max(state["a"], 1.0)) ** 2 + (across / max(state["b"], 1.0)) ** 2 <= 1.0
 
 
-def replay(rows, every=600.0, outage=300.0, min_sog=1.0, max_min=30):
+def replay(rows, every=600.0, outage=300.0, min_sog=1.0, max_min=30, compass=True):
     """A list of checks {start, after, error, a, inside}: one a minute of each outage, and one at its end."""
     stima = Stima(max_min)
     out = []
@@ -66,6 +68,10 @@ def replay(rows, every=600.0, outage=300.0, min_sog=1.0, max_min=30):
             last_t += 1.0
             stima.step(last_t)
         last_t = t
+        if row["k"] == "hdg":
+            if compass:
+                stima.heading(t, row["hdg"])
+            continue
         if dark is None:
             stima.gps(t, row["lat"], row["lon"], row.get("sog") or 0.0, row.get("cog"), row.get("hdop"), row.get("src", ""))
             since = t if since is None else since
@@ -92,13 +98,16 @@ def main():
     ap.add_argument("--every", type=float, default=600.0, help="seconds of GPS between two outages")
     ap.add_argument("--outage", type=float, default=300.0, help="seconds without GPS")
     ap.add_argument("--min-sog", type=float, default=1.0, help="outages start only above this speed in knots")
+    ap.add_argument("--no-compass", action="store_true", help="do not use the headings of the compass")
     args = ap.parse_args()
     rows = read(args.files)
-    checks = replay(rows, args.every, args.outage, args.min_sog)
+    gps, hdg = sum(1 for r in rows if r["k"] == "gps"), sum(1 for r in rows if r["k"] == "hdg")
+    checks = replay(rows, args.every, args.outage, args.min_sog, compass=not args.no_compass)
     if not checks:
-        print("%d GPS lines, no outage could be simulated: the recording is too short, or the boat was not moving" % len(rows))
+        print("%d GPS lines, no outage could be simulated: the recording is too short, or the boat was not moving" % gps)
         return
-    print("%d GPS lines, %d simulated outages" % (len(rows), len({c["start"] for c in checks})))
+    print("%d GPS lines, %d compass lines%s, %d simulated outages" % (gps, hdg, " (not used)" if args.no_compass and hdg else "",
+                                                                    len({c["start"] for c in checks})))
     print("  after   error   ellipse  inside")
     for c in checks:
         print("%5d s %6d m %7d m  %s" % (c["after"], c["error"], c["a"], "yes" if c["inside"] else "NO"))
