@@ -25,6 +25,10 @@ DEFAULTS = {
             "gpsd_host": "127.0.0.1", "gpsd_port": 2947, "lat": 0.0, "lon": 0.0},
     "ais": {"enabled": False, "destinations": ["127.0.0.1:10110"], "mmsi_prefix": 999, "mmsi": {},
             "every_s": 10, "static_every_s": 60, "include_simulated": False},
+    # Dead reckoning when the GPS is lost: given up after max_min minutes (navplotter/stima.py)
+    "stima": {"enabled": True, "max_min": 30},
+    # The black box of the raw readings, in <data_dir>/log, kept keep_days days (navplotter/blackbox.py)
+    "log": {"enabled": True, "keep_days": 30},
     "tiles_dir": "/var/lib/navplotter/tiles",
     "data_dir": "/var/lib/navplotter",
 }

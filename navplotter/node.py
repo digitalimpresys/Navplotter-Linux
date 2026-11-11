@@ -8,8 +8,10 @@ import time
 
 from . import ais as A
 from . import protocol as P
+from .blackbox import BlackBox
 from .chat import Chat, EVENT_NEW
 from .mesh import RelayQueue, SeenTable
+from .stima import Stima
 from .track import Track
 from .traffic import AlarmSettings, Own, Traffic
 
@@ -18,6 +20,7 @@ VERSION = "0.1.0"
 
 TX_MOVING_S, TX_STOPPED_S = 10.0, 30.0
 TX_TIMEOUT_S = 3.0
+BOX_DR_S = 10.0             # the dead reckoning goes into the black box this often
 
 
 class Node:
@@ -48,6 +51,15 @@ class Node:
         os.makedirs(settings["data_dir"], exist_ok=True)
         self.track = Track(os.path.join(settings["data_dir"], "track.json"))
         self.ais = A.AisOutput(settings["ais"]["destinations"]) if settings["ais"]["enabled"] else None
+        # Dead reckoning in the shadow of the GPS, and the black box of the raw readings
+        self.stima = Stima(settings["stima"]["max_min"]) if settings["stima"]["enabled"] else None
+        self.box = None
+        self.box_dr_next = now
+        if settings["log"]["enabled"]:
+            try:
+                self.box = BlackBox(os.path.join(settings["data_dir"], "log"), settings["log"]["keep_days"])
+            except OSError as e:
+                log.warning("no black box: %s", e)
 
     # ---- Settings ----
 
@@ -86,6 +98,11 @@ class Node:
         with self.lock:
             now = self.clock()
             self.own.update(lat, lon, sog, cog, now, utc, sats, hdop, source)
+            if self.stima:
+                self.stima.gps(now, lat, lon, sog, cog, hdop, source)
+            if self.box:
+                self.box.write("gps", moving=self.own.moving(), lat=round(lat, 7), lon=round(lon, 7), sog=sog, cog=cog,
+                               sats=sats, hdop=hdop, src=source, utc=utc)
 
     def on_packet(self, data, rssi, snr=0.0):
         with self.lock:
@@ -122,6 +139,7 @@ class Node:
                 self.last_second = now
                 self.traffic.update(self.own, self.alarm(), now)
                 self._track(now)
+                self._stima(now)
             self._ais(now)
 
     def _transmit(self, data, relay, now):
@@ -166,6 +184,18 @@ class Node:
             self.track.save()
         except OSError as e:
             log.warning("track not saved: %s", e)
+
+    def _stima(self, now):
+        if self.stima:
+            self.stima.step(now)
+        if self.box:
+            if self.stima and now >= self.box_dr_next:
+                self.box_dr_next = now + BOX_DR_S
+                dr = self.stima.state(now)
+                # Not while lying still with a good fix: there is nothing to compare
+                if dr["mode"] == "dr" or (dr["mode"] == "gps" and self.own.moving()):
+                    self.box.write("dr", **dr)
+            self.box.tick()
 
     def _utc_epoch(self):
         if self.own.utc and self.own.utc != "00:00:00":
@@ -230,6 +260,9 @@ class Node:
                 "sta": True, "staIp": "", "apIp": "",
                 "msgStamp": self.chat.stamp(), "quiet": ["%08X" % q for q in self.traffic.quiet],
                 "track": self.track.state_json(),
+                # The dead reckoning: never in "own", so that it is not taken for a GPS position
+                "dr": self.stima.state(now) if self.stima else {"mode": "off", "age": None},
+                "log": self.box.state_json() if self.box else None,
             }
 
     def config_json(self, host):

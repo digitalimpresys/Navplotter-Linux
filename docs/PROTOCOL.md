@@ -321,6 +321,7 @@ Le richieste POST hanno i parametri in `application/x-www-form-urlencoded` (`URL
 | `POST /api/quiet` | `id`, `on` = 1/0: silenzia un nodo | tutti tranne il Segnalatore |
 | `POST /api/mute` | `on` = 1/0: silenzia il cicalino per 60 s | nodo Heltec, Segnalatore |
 | `GET /api/track`, `GET /api/track.gpx`, `POST /api/track/new` | tracciato | T-Deck, nodo Heltec |
+| `GET /api/log.zip` | le registrazioni della scatola nera in uno zip | nodo Linux |
 | `GET /tiles/z/x/y.jpg` | carte dalla scheda SD | chi ha la SD |
 
 Errori: `400 {"ok":false}`; risposta di successo `{"ok":true}`.
@@ -353,6 +354,25 @@ Errori: `400 {"ok":false}`; risposta di successo `{"ok":true}`.
 - `msgStamp` cambia quando cambia qualcosa nei messaggi: la web app chiede `/api/messages` solo allora;
 - `udVersion` c'è solo sul T-Deck; `track` solo dove c'è il tracciato;
 - `tx` conta le posizioni proprie, `relay` le ritrasmissioni e tutti i pacchetti chat.
+
+Solo il nodo Linux aggiunge la stima e la scatola nera (la web app, senza `dr`, non mostra nulla):
+
+```json
+  "dr": {"mode": "dr", "lat": 45.4651200, "lon": 12.1493400, "sog": 5.18, "cog": 123.1, "age": 95,
+         "a": 80, "b": 54, "th": 33, "gap": null, "jump": false},
+  "log": {"days": 4, "bytes": 5123456, "keepDays": 30}
+```
+
+- `dr.mode`: `gps` il fix c'è e la stima lo segue in ombra; `dr` niente fix da 5 s, questa è la posizione
+  stimata; `off` nessuna stima (`{"mode": "off", "age": null}` se non c'è mai stato un fix, altrimenti `age`
+  dice da quanto manca: stima troppo vecchia o troppo larga);
+- `a`, `b`: semiassi in metri dell'ellisse che contiene la barca 95 volte su 100; `th`: rilevamento vero
+  dell'asse lungo (0–180); `age`: secondi dall'ultimo fix;
+- `gap`: metri tra il GPS e la stima (`null` senza fix); `jump`: il GPS è saltato lontano dalla stima e non
+  viene seguito (dopo 20 s che dura, la stima riparte dal GPS);
+- la posizione stimata **non entra mai in `own`**: non viene trasmessa via radio, non va in AIS né nel
+  tracciato;
+- `log` è `null` se la scatola nera è spenta.
 
 ### `GET /api/config`
 

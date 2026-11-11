@@ -50,6 +50,10 @@ a mano, poi `sudo systemctl restart navplotter`.
 | `ais.destinations` | `["127.0.0.1:10110"]` | indirizzi UDP che ricevono le frasi NMEA |
 | `ais.mmsi` | `{}` | MMSI veri per id: `{"A7C94F1B": 247123456}` |
 | `id` | vuoto | id del nodo in esadecimale; vuoto prende quello del modem |
+| `stima.enabled` | `true` | stima della posizione quando il GPS si perde |
+| `stima.max_min` | `30` | minuti senza GPS dopo i quali la stima viene dichiarata non affidabile |
+| `log.enabled` | `true` | scatola nera: registra i dati grezzi in `/var/lib/navplotter/log` |
+| `log.keep_days` | `30` | giorni di registrazioni da tenere |
 
 ## Signal K e OpenCPN (facoltativo)
 
@@ -98,6 +102,42 @@ Il pulsante si sposta come i waypoint: tocco lungo, trascinarlo e lasciarlo dove
 in quel browser. Un tocco lungo lasciato senza trascinare conta come MOB.
 
 Il modulo è `web/navplotter-mob.js`, lo stesso file dell'app (`www/navplotter-mob.js` in app-NavPlotter).
+
+## Stima senza GPS e scatola nera
+
+**Stima (tappa 1, con il solo GPS).** Finché il GPS ha il fix, un filtro di Kalman lo segue in ombra: sulla carta
+non cambia nulla. Se il fix manca da 5 secondi, la barca viene disegnata nella posizione stimata, in ambra, con la
+scritta STIMA, dentro l'ellisse che la contiene 95 volte su 100, e un avviso in alto dice da quanto manca il GPS.
+
+- La stima prosegue sull'ultima rotta e velocità: **vale solo se nel frattempo non sono cambiate**. Di una virata
+  fatta senza GPS non sa nulla: per quello servono prora e log (tappa 2).
+- L'ellisse cresce in fretta: circa 115 m dopo 2 minuti, 440 m dopo 5, 1,2 km dopo 10. Oltre due miglia (dopo una
+  ventina di minuti), o dopo `stima.max_min` minuti, la stima viene dichiarata non affidabile.
+- Se il GPS salta di colpo lontano dalla rotta seguita (più di 50 m e fuori da ogni attesa), compare l'avviso
+  "GPS: salto" e la stima non lo segue; se il salto dura 20 secondi, la stima riparte dal GPS.
+- La posizione stimata **non sostituisce mai quella del nodo**: non viene trasmessa alle altre barche, non va in
+  AIS e non entra nel tracciato. Senza GPS le altre barche smettono di ricevere la nostra posizione, come prima.
+- In **Setup** una scheda dice cosa sta facendo la stima (scarto dal GPS, incertezza).
+
+I numeri del filtro (`navplotter/stima.py`) sono un primo tentativo prudente, da tarare sulle uscite vere.
+
+**Scatola nera.** Il nodo registra i dati grezzi così come arrivano in `/var/lib/navplotter/log`, un file al giorno
+(`2026-11-11.jsonl`, una riga JSON per dato): la posizione GPS una volta al secondo a barca in movimento (una al
+minuto da ferma) e la stima ogni 10 secondi. I giorni chiusi vengono compressi, e dopo `log.keep_days` giorni
+cancellati; con il solo GPS sono circa 11 MB ogni 24 ore di navigazione, prima della compressione. Sono già previste le
+righe per prora, log, profondità, vento e pilota, per quando arriveranno gli strumenti. Le registrazioni si
+scaricano da **Setup > Scarica le registrazioni** (`/api/log.zip`).
+
+Per provare la stima a casa su un'uscita vera:
+
+```sh
+python3 tools/stima_replay.py 2026-11-11.jsonl.gz --every 600 --outage 300
+```
+
+Ogni 10 minuti toglie il GPS per 5 e confronta, minuto per minuto, la posizione stimata con quella vera: dice di
+quanto ha sbagliato e se la posizione vera era dentro l'ellisse.
+
+Il modulo della carta è `web/navplotter-stima.js`: con un nodo che non manda il blocco `dr` non fa nulla.
 
 ## Telecamera e riconoscimento oggetti (facoltativo)
 

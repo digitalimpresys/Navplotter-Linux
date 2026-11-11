@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import socket
+import tempfile
 import threading
 import urllib.error
 import urllib.parse
@@ -17,7 +18,8 @@ log = logging.getLogger("navplotter.web")
 USERDATA_MAX = 32768
 # Static files of the web app besides the page itself
 WEB_FILES = {"/navplotter-meteo.js": "application/javascript; charset=utf-8",
-             "/navplotter-mob.js": "application/javascript; charset=utf-8"}
+             "/navplotter-mob.js": "application/javascript; charset=utf-8",
+             "/navplotter-stima.js": "application/javascript; charset=utf-8"}
 # /meteo asks these for the browser: the forecasts of the passage planning (web/navplotter-meteo.js)
 METEO_HOSTS = ("api.open-meteo.com", "marine-api.open-meteo.com")
 
@@ -110,6 +112,33 @@ def make_handler(node, web_dir):
             except (urllib.error.URLError, OSError) as e:
                 self._send(502, {"error": True, "reason": "no internet on the Raspberry Pi (%s)" % getattr(e, "reason", e)})
 
+        def _log_zip(self):
+            """/api/log.zip: the recordings of the black box, written to a file first: they may be large."""
+            if not node.box:
+                self._send(404, "Not found", "text/plain")
+                return
+            with tempfile.TemporaryFile(dir=node.s["data_dir"]) as tmp:
+                with node.lock:
+                    node.box.flush()
+                node.box.zip_to(tmp)
+                size = tmp.tell()
+                tmp.seek(0)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Content-Disposition", 'attachment; filename="navplotter-log.zip"')
+                self.send_header("Cache-Control", "no-store")
+                self._cors()
+                self.end_headers()
+                try:
+                    while True:
+                        chunk = tmp.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+
         def do_OPTIONS(self):
             self.send_response(204)
             self._cors()
@@ -153,6 +182,8 @@ def make_handler(node, web_dir):
                     gpx, tid = node.track.gpx(node.name), node.track.id
                 self._send(200, gpx, "application/gpx+xml",
                            {"Content-Disposition": 'attachment; filename="navplotter-track-%d.gpx"' % tid})
+            elif path == "/api/log.zip":
+                self._log_zip()
             elif path.startswith("/tiles/") and path.endswith(".jpg") and ".." not in path and len(path) < 48:
                 f = os.path.join(node.s["tiles_dir"], path[len("/tiles/"):])
                 try:
