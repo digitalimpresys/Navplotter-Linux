@@ -22,8 +22,11 @@
 #include <SPI.h>
 #include <RadioLib.h>
 #include "traffic_packet.h"
+#ifdef BOARD_HELTEC_V4
+#include "hal/usb_serial_jtag_ll.h"
+#endif
 
-#define FIRMWARE_VERSION "0.3.1"
+#define FIRMWARE_VERSION "0.3.2"
 
 #ifdef BOARD_HELTEC_V4
 // ---- Heltec WiFi LoRa 32 V4 pins (ESP32-S3, SX1262 with a power amplifier, L76K GPS module) ----
@@ -206,9 +209,50 @@ LineReader usbLine;
 LineReader uartLine;
 #endif
 
+#ifdef BOARD_HELTEC_V4
+// Core Arduino 2.0.14, porta USB dell'ESP32-S3 (HWCDC): Serial.begin() cancella l'avviso "dati arrivati" senza
+// leggere il FIFO di ricezione. Un comando rimasto nel FIFO da prima di un riavvio (aprire la porta riavvia la V4)
+// non viene mai letto e la USB rifiuta tutto quello che il Raspberry scrive dopo: INFO e TX restano bloccati.
+// Qui, se ci sono dati nel FIFO da più di 20 ms (di norma l'interrupt li prende in pochi microsecondi), li
+// leggiamo noi: così la ricezione riparte. Con gli interrupt spenti su questo core l'ISR non può leggere insieme.
+static portMUX_TYPE usbRxMux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t usbRxSeen = 0;
+static uint32_t usbRxRescued = 0;
+
+struct BufferStream : public Stream {
+  const uint8_t* data;
+  size_t len, pos = 0;
+  BufferStream(const uint8_t* d, size_t n) : data(d), len(n) {}
+  int available() override { return len - pos; }
+  int read() override { return pos < len ? data[pos++] : -1; }
+  int peek() override { return pos < len ? data[pos] : -1; }
+  size_t write(uint8_t) override { return 0; }
+};
+
+void usbRxRescue() {
+  if(!usb_serial_jtag_ll_rxfifo_data_available()) { usbRxSeen = 0; return; }
+  uint32_t now = millis();
+  if(!usbRxSeen) { usbRxSeen = now ? now : 1; return; }
+  if(now - usbRxSeen < 20) return;
+  uint8_t buf[64];
+  uint32_t n = 0;
+  portENTER_CRITICAL(&usbRxMux);
+  if(usb_serial_jtag_ll_rxfifo_data_available()) n = usb_serial_jtag_ll_read_rxfifo(buf, sizeof(buf));
+  portEXIT_CRITICAL(&usbRxMux);
+  usbRxSeen = 0;
+  if(!n) return;
+  usbRxRescued++;
+  hostPrintf("# usb rx rescued %lu bytes (%lu times)\n", (unsigned long)n, (unsigned long)usbRxRescued);
+  usbLine.read(Serial);            // prima quello che era già nella coda, poi il pacchetto recuperato
+  BufferStream rescued(buf, n);
+  usbLine.read(rescued);
+}
+#endif
+
 void handleSerial() {
   usbLine.read(Serial);
 #ifdef BOARD_HELTEC_V4
+  usbRxRescue();
   uartLine.read(Serial0);
 #endif
 }

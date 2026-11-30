@@ -30,7 +30,11 @@ programmare, tieni premuto il tasto **BOOT** (PRG) mentre la colleghi.
   Raspberry come righe `GPS <frase>`: il nodo Linux le usa come posizione propria se non c'è un GPS USB.
 - Parla con il Raspberry attraverso la porta USB dell'ESP32-S3, che sul Raspberry compare come
   `/dev/ttyACM0` (`/dev/serial/by-id/usb-Espressif...`). Il nodo Linux la trova da solo.
-- Aprendo la porta la V4 non si riavvia: il nodo Linux manda `INFO` e aspetta `READY`.
+- Aprendo la porta la V4 può riavviarsi (il cambio di DTR/RTS all'apertura): il nodo Linux manda `INFO` e aspetta
+  `READY`.
+- Fino alla 0.3.1 un comando arrivato durante il riavvio poteva bloccare per sempre la ricezione USB (difetto del core
+  Arduino 2.0.14): la Heltec continuava a mandare dati ma non accettava più `INFO` né `TX`. Dalla 0.3.2 il modem se
+  ne accorge, legge da sé i byte rimasti e scrive `# usb rx rescued ...`.
 
 ## Giroscopio Esp-Now (dal firmware 0.3.0)
 
