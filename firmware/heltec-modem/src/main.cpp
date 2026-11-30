@@ -9,16 +9,24 @@
 //                 RX <hex> <rssi> <snr>                    a packet received with a good CRC
 //                 TXOK | TXERR <reason> | BUSY | DUTY      the outcome of a TX
 //                 GPS <NMEA sentence>                      V4 with its GPS module: the RMC and GGA sentences
+//                 IMU <NMEA sentence>                      the Giroscopio Esp-Now heard over ESP-NOW (channel 1):
+//                                                          HDM, XDR (pitch, roll), ROT and PNVIMU, as they come
 //                 # <text>                                 diagnostics, to be ignored
 //   Pi -> modem   TX <hex>                                 transmit these bytes (1-255)
 //                 INFO                                     say READY again
 //                 DUTY?                                    "# duty <ms used> <ms allowed>" for the last hour
+//                 IMU?                                     "# imu on|off <gyro MAC|none> <sentences> <dropped> <bad> <foreign>"
+//                 IMU PAIR                                 forget the gyro, lock on to the next one sending $PNVIMU
+//                 IMU MAC aa:bb:cc:dd:ee:ff                lock on to that gyro (kept in flash)
 #include <Arduino.h>
 #include <SPI.h>
 #include <RadioLib.h>
 #include "traffic_packet.h"
+#ifdef BOARD_HELTEC_V4
+#include "hal/usb_serial_jtag_ll.h"
+#endif
 
-#define FIRMWARE_VERSION "0.2.0"
+#define FIRMWARE_VERSION "0.3.2"
 
 #ifdef BOARD_HELTEC_V4
 // ---- Heltec WiFi LoRa 32 V4 pins (ESP32-S3, SX1262 with a power amplifier, L76K GPS module) ----
@@ -122,6 +130,8 @@ void hostPrintf(const char* fmt, ...) {
   hostWrite(buf);
 }
 
+#include "modem_imu.h"
+
 void printReady() {
   hostPrintf("READY %s %08lX %.3f %d %d\n", FIRMWARE_VERSION, (unsigned long)myId, LORA_FREQ, LORA_SF, LORA_POWER_DBM);
 }
@@ -168,6 +178,8 @@ void handleLine(String line) {
   if(line.startsWith("TX ")) handleTx(line.substring(3));
   else if(line == "INFO") printReady();
   else if(line == "DUTY?") hostPrintf("# duty %lu %lu\n", (unsigned long)dutyUsed(), DUTY_LIMIT_MS);
+  else if(line == "IMU?") imuStatus();
+  else if(line.startsWith("IMU ")) imuCommand(line.substring(4));
   else if(line.length()) hostWrite("# unknown command\n");
 }
 
@@ -197,9 +209,50 @@ LineReader usbLine;
 LineReader uartLine;
 #endif
 
+#ifdef BOARD_HELTEC_V4
+// Core Arduino 2.0.14, porta USB dell'ESP32-S3 (HWCDC): Serial.begin() cancella l'avviso "dati arrivati" senza
+// leggere il FIFO di ricezione. Un comando rimasto nel FIFO da prima di un riavvio (aprire la porta riavvia la V4)
+// non viene mai letto e la USB rifiuta tutto quello che il Raspberry scrive dopo: INFO e TX restano bloccati.
+// Qui, se ci sono dati nel FIFO da più di 20 ms (di norma l'interrupt li prende in pochi microsecondi), li
+// leggiamo noi: così la ricezione riparte. Con gli interrupt spenti su questo core l'ISR non può leggere insieme.
+static portMUX_TYPE usbRxMux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t usbRxSeen = 0;
+static uint32_t usbRxRescued = 0;
+
+struct BufferStream : public Stream {
+  const uint8_t* data;
+  size_t len, pos = 0;
+  BufferStream(const uint8_t* d, size_t n) : data(d), len(n) {}
+  int available() override { return len - pos; }
+  int read() override { return pos < len ? data[pos++] : -1; }
+  int peek() override { return pos < len ? data[pos] : -1; }
+  size_t write(uint8_t) override { return 0; }
+};
+
+void usbRxRescue() {
+  if(!usb_serial_jtag_ll_rxfifo_data_available()) { usbRxSeen = 0; return; }
+  uint32_t now = millis();
+  if(!usbRxSeen) { usbRxSeen = now ? now : 1; return; }
+  if(now - usbRxSeen < 20) return;
+  uint8_t buf[64];
+  uint32_t n = 0;
+  portENTER_CRITICAL(&usbRxMux);
+  if(usb_serial_jtag_ll_rxfifo_data_available()) n = usb_serial_jtag_ll_read_rxfifo(buf, sizeof(buf));
+  portEXIT_CRITICAL(&usbRxMux);
+  usbRxSeen = 0;
+  if(!n) return;
+  usbRxRescued++;
+  hostPrintf("# usb rx rescued %lu bytes (%lu times)\n", (unsigned long)n, (unsigned long)usbRxRescued);
+  usbLine.read(Serial);            // prima quello che era già nella coda, poi il pacchetto recuperato
+  BufferStream rescued(buf, n);
+  usbLine.read(rescued);
+}
+#endif
+
 void handleSerial() {
   usbLine.read(Serial);
 #ifdef BOARD_HELTEC_V4
+  usbRxRescue();
   uartLine.read(Serial0);
 #endif
 }
@@ -342,6 +395,7 @@ void setup() {
   uint64_t mac = ESP.getEfuseMac();
   myId = (uint32_t)(mac >> 16) ^ (uint32_t)mac;
   initRadio();
+  imuBegin();
   printReady();
 }
 
@@ -351,5 +405,6 @@ void loop() {
 #ifdef BOARD_HELTEC_V4
   handleGps();
 #endif
+  imuLoop();
   if(ledOff && (long)(millis() - ledOff) >= 0) { digitalWrite(PIN_LED, LOW); ledOff = 0; }
 }

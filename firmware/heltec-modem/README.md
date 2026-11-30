@@ -30,7 +30,28 @@ programmare, tieni premuto il tasto **BOOT** (PRG) mentre la colleghi.
   Raspberry come righe `GPS <frase>`: il nodo Linux le usa come posizione propria se non c'è un GPS USB.
 - Parla con il Raspberry attraverso la porta USB dell'ESP32-S3, che sul Raspberry compare come
   `/dev/ttyACM0` (`/dev/serial/by-id/usb-Espressif...`). Il nodo Linux la trova da solo.
-- Aprendo la porta la V4 non si riavvia: il nodo Linux manda `INFO` e aspetta `READY`.
+- Aprendo la porta la V4 può riavviarsi (il cambio di DTR/RTS all'apertura): il nodo Linux manda `INFO` e aspetta
+  `READY`.
+- Fino alla 0.3.1 un comando arrivato durante il riavvio poteva bloccare per sempre la ricezione USB (difetto del core
+  Arduino 2.0.14): la Heltec continuava a mandare dati ma non accettava più `INFO` né `TX`. Dalla 0.3.2 il modem se
+  ne accorge, legge da sé i byte rimasti e scrive `# usb rx rescued ...`.
+
+## Giroscopio Esp-Now (dal firmware 0.3.0)
+
+Il modem ascolta anche il giroscopio **Esp-Now** (repository Esp-Now, cartella `giroscopio-bno08x`: un ESP32 con
+un BNO08x che trasmette in ESP-NOW broadcast sul canale WiFi 1). Il Raspberry non sente ESP-NOW: il modem passa
+ogni frase con checksum buono così com'è, come riga `IMU <frase>`:
+
+- `$HCHDM` prua magnetica, `$IIXDR` beccheggio e rollio, `$TIROT` velocità di accostata, `$PNVIMU` contatore e
+  taratura (0-3);
+- **aggancio** (dalla 0.3.1): il modem accetta un solo giroscopio. Al primo avvio si aggancia al primo
+  trasmettitore che manda `$PNVIMU` e ne salva il MAC (scrive `# imu paired with gyro <MAC>`); da allora ignora
+  gli altri dispositivi ESP-NOW e le frasi di altro tipo. Per cambiare giroscopio: `IMU PAIR` (dimentica e
+  aspetta il prossimo) oppure `IMU MAC aa:bb:cc:dd:ee:ff`;
+- senza giroscopio acceso non arriva nessuna riga `IMU`; il comando `IMU?` risponde
+  `# imu on <MAC|none> <frasi> <perse> <scartate> <altri trasmettitori>`;
+- il WiFi del modem resta sul canale 1 e non serve per altro. Il nodo Linux di NavPlotter ignora le righe `IMU`,
+  Navigate Core le usa per prua, assetto e accostata.
 
 ## Provarlo sul Raspberry Pi
 
