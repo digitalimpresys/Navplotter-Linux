@@ -42,7 +42,14 @@ class Modem:
                 self.port.write(b"TX " + data.hex().upper().encode() + b"\n")
                 return True
             except serial.SerialTimeoutException:
-                log.warning("modem: not taking commands (TX write timed out)")
+                # The reading thread sees the closed port and opens it again (the modem restarts and says READY)
+                log.warning("modem: not taking commands (TX write timed out), reopening the port")
+                self.ready = False
+                try:
+                    self.port.cancel_write()
+                    self.port.close()
+                except Exception:
+                    pass
                 return False
             except (OSError, serial.SerialException):
                 return False
