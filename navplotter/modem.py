@@ -41,6 +41,9 @@ class Modem:
             try:
                 self.port.write(b"TX " + data.hex().upper().encode() + b"\n")
                 return True
+            except serial.SerialTimeoutException:
+                log.warning("modem: not taking commands (TX write timed out)")
+                return False
             except (OSError, serial.SerialException):
                 return False
 
@@ -79,7 +82,8 @@ class Modem:
         name = self._find_port()
         # exclusive: if another program (OpenPlotter, Signal K, brltty) holds the port, say so instead of sharing it.
         # DTR and RTS low: on the V4 USB port they would restart the ESP32-S3, or even stop it in its bootloader
-        port = serial.Serial(None, 115200, timeout=1, exclusive=True)
+        # write_timeout: a modem that stops taking commands must not hold up the node (transmit runs under its lock)
+        port = serial.Serial(None, 115200, timeout=1, write_timeout=2, exclusive=True)
         port.port, port.dtr, port.rts = name, False, False
         port.open()
         with self.lock:
