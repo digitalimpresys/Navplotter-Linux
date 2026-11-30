@@ -443,9 +443,11 @@ tempo in aria. Le righe si leggono anche a mano con un terminale.
 | modem → Pi | `RX <esadecimale> <rssi> <snr>` | pacchetto ricevuto |
 | modem → Pi | `TXOK` / `TXERR <codice>` / `BUSY` / `DUTY` | esito di una trasmissione |
 | modem → Pi | `GPS <frase NMEA>` | solo la Heltec V4 con il modulo GPS: le frasi RMC e GGA, così come arrivano |
+| modem → Pi | `IMU <frase NMEA>` | dal firmware 0.3.0: le frasi del giroscopio Esp-Now (`$HCHDM`, `$IIXDR` beccheggio/rollio, `$TIROT`, `$PNVIMU`) ricevute in ESP-NOW sul canale WiFi 1, così come arrivano |
 | modem → Pi | `# <testo>` | messaggio diagnostico, da ignorare |
 | Pi → modem | `TX <esadecimale>` | trasmetti questi byte (1–255) |
 | Pi → modem | `INFO` | ripeti `READY` |
+| Pi → modem | `IMU?` | dal firmware 0.3.0: risponde `# imu on\|off <frasi> <perse> <scartate>` |
 
 **Sul Raspberry:**
 

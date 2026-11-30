@@ -32,6 +32,19 @@ programmare, tieni premuto il tasto **BOOT** (PRG) mentre la colleghi.
   `/dev/ttyACM0` (`/dev/serial/by-id/usb-Espressif...`). Il nodo Linux la trova da solo.
 - Aprendo la porta la V4 non si riavvia: il nodo Linux manda `INFO` e aspetta `READY`.
 
+## Giroscopio Esp-Now (dal firmware 0.3.0)
+
+Il modem ascolta anche il giroscopio **Esp-Now** (repository Esp-Now, cartella `giroscopio-bno08x`: un ESP32 con
+un BNO08x che trasmette in ESP-NOW broadcast sul canale WiFi 1). Il Raspberry non sente ESP-NOW: il modem passa
+ogni frase con checksum buono così com'è, come riga `IMU <frase>`:
+
+- `$HCHDM` prua magnetica, `$IIXDR` beccheggio e rollio, `$TIROT` velocità di accostata, `$PNVIMU` contatore e
+  taratura (0-3);
+- senza giroscopio acceso non arriva nessuna riga `IMU`; il comando `IMU?` risponde
+  `# imu on <frasi> <perse> <scartate>`;
+- il WiFi del modem resta sul canale 1 e non serve per altro. Il nodo Linux di NavPlotter ignora le righe `IMU`,
+  Navigate Core le usa per prua, assetto e accostata.
+
 ## Provarlo sul Raspberry Pi
 
 1. Collega la Heltec al Raspberry con il cavo USB e l'antenna montata (mai trasmettere senza antenna).

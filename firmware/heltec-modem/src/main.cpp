@@ -9,16 +9,19 @@
 //                 RX <hex> <rssi> <snr>                    a packet received with a good CRC
 //                 TXOK | TXERR <reason> | BUSY | DUTY      the outcome of a TX
 //                 GPS <NMEA sentence>                      V4 with its GPS module: the RMC and GGA sentences
+//                 IMU <NMEA sentence>                      the Giroscopio Esp-Now heard over ESP-NOW (channel 1):
+//                                                          HDM, XDR (pitch, roll), ROT and PNVIMU, as they come
 //                 # <text>                                 diagnostics, to be ignored
 //   Pi -> modem   TX <hex>                                 transmit these bytes (1-255)
 //                 INFO                                     say READY again
 //                 DUTY?                                    "# duty <ms used> <ms allowed>" for the last hour
+//                 IMU?                                     "# imu on|off <sentences> <dropped> <bad checksum>"
 #include <Arduino.h>
 #include <SPI.h>
 #include <RadioLib.h>
 #include "traffic_packet.h"
 
-#define FIRMWARE_VERSION "0.2.0"
+#define FIRMWARE_VERSION "0.3.0"
 
 #ifdef BOARD_HELTEC_V4
 // ---- Heltec WiFi LoRa 32 V4 pins (ESP32-S3, SX1262 with a power amplifier, L76K GPS module) ----
@@ -122,6 +125,8 @@ void hostPrintf(const char* fmt, ...) {
   hostWrite(buf);
 }
 
+#include "modem_imu.h"
+
 void printReady() {
   hostPrintf("READY %s %08lX %.3f %d %d\n", FIRMWARE_VERSION, (unsigned long)myId, LORA_FREQ, LORA_SF, LORA_POWER_DBM);
 }
@@ -168,6 +173,7 @@ void handleLine(String line) {
   if(line.startsWith("TX ")) handleTx(line.substring(3));
   else if(line == "INFO") printReady();
   else if(line == "DUTY?") hostPrintf("# duty %lu %lu\n", (unsigned long)dutyUsed(), DUTY_LIMIT_MS);
+  else if(line == "IMU?") imuStatus();
   else if(line.length()) hostWrite("# unknown command\n");
 }
 
@@ -342,6 +348,7 @@ void setup() {
   uint64_t mac = ESP.getEfuseMac();
   myId = (uint32_t)(mac >> 16) ^ (uint32_t)mac;
   initRadio();
+  imuBegin();
   printReady();
 }
 
@@ -351,5 +358,6 @@ void loop() {
 #ifdef BOARD_HELTEC_V4
   handleGps();
 #endif
+  imuLoop();
   if(ledOff && (long)(millis() - ledOff) >= 0) { digitalWrite(PIN_LED, LOW); ledOff = 0; }
 }
