@@ -40,8 +40,12 @@ ogni frase con checksum buono così com'è, come riga `IMU <frase>`:
 
 - `$HCHDM` prua magnetica, `$IIXDR` beccheggio e rollio, `$TIROT` velocità di accostata, `$PNVIMU` contatore e
   taratura (0-3);
+- **aggancio** (dalla 0.3.1): il modem accetta un solo giroscopio. Al primo avvio si aggancia al primo
+  trasmettitore che manda `$PNVIMU` e ne salva il MAC (scrive `# imu paired with gyro <MAC>`); da allora ignora
+  gli altri dispositivi ESP-NOW e le frasi di altro tipo. Per cambiare giroscopio: `IMU PAIR` (dimentica e
+  aspetta il prossimo) oppure `IMU MAC aa:bb:cc:dd:ee:ff`;
 - senza giroscopio acceso non arriva nessuna riga `IMU`; il comando `IMU?` risponde
-  `# imu on <frasi> <perse> <scartate>`;
+  `# imu on <MAC|none> <frasi> <perse> <scartate> <altri trasmettitori>`;
 - il WiFi del modem resta sul canale 1 e non serve per altro. Il nodo Linux di NavPlotter ignora le righe `IMU`,
   Navigate Core le usa per prua, assetto e accostata.
 

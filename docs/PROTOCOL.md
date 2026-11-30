@@ -447,7 +447,8 @@ tempo in aria. Le righe si leggono anche a mano con un terminale.
 | modem → Pi | `# <testo>` | messaggio diagnostico, da ignorare |
 | Pi → modem | `TX <esadecimale>` | trasmetti questi byte (1–255) |
 | Pi → modem | `INFO` | ripeti `READY` |
-| Pi → modem | `IMU?` | dal firmware 0.3.0: risponde `# imu on\|off <frasi> <perse> <scartate>` |
+| Pi → modem | `IMU?` | dal firmware 0.3.0: risponde `# imu on\|off <MAC del giroscopio\|none> <frasi> <perse> <scartate> <altri trasmettitori>` (il MAC dalla 0.3.1) |
+| Pi → modem | `IMU PAIR` / `IMU MAC <aa:bb:cc:dd:ee:ff>` | dal firmware 0.3.1: dimentica il giroscopio agganciato e aspetta il prossimo / aggancia quel giroscopio |
 
 **Sul Raspberry:**
 

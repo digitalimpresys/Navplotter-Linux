@@ -15,13 +15,15 @@
 //   Pi -> modem   TX <hex>                                 transmit these bytes (1-255)
 //                 INFO                                     say READY again
 //                 DUTY?                                    "# duty <ms used> <ms allowed>" for the last hour
-//                 IMU?                                     "# imu on|off <sentences> <dropped> <bad checksum>"
+//                 IMU?                                     "# imu on|off <gyro MAC|none> <sentences> <dropped> <bad> <foreign>"
+//                 IMU PAIR                                 forget the gyro, lock on to the next one sending $PNVIMU
+//                 IMU MAC aa:bb:cc:dd:ee:ff                lock on to that gyro (kept in flash)
 #include <Arduino.h>
 #include <SPI.h>
 #include <RadioLib.h>
 #include "traffic_packet.h"
 
-#define FIRMWARE_VERSION "0.3.0"
+#define FIRMWARE_VERSION "0.3.1"
 
 #ifdef BOARD_HELTEC_V4
 // ---- Heltec WiFi LoRa 32 V4 pins (ESP32-S3, SX1262 with a power amplifier, L76K GPS module) ----
@@ -174,6 +176,7 @@ void handleLine(String line) {
   else if(line == "INFO") printReady();
   else if(line == "DUTY?") hostPrintf("# duty %lu %lu\n", (unsigned long)dutyUsed(), DUTY_LIMIT_MS);
   else if(line == "IMU?") imuStatus();
+  else if(line.startsWith("IMU ")) imuCommand(line.substring(4));
   else if(line.length()) hostWrite("# unknown command\n");
 }
 
